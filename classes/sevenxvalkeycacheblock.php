@@ -42,6 +42,8 @@ class sevenxValkeyCacheBlock
     private $port;
     private $db;
     private $prefix;
+    /** @var string[]|null the key prefixes of every siteaccess (installationPrefixes()), null until asked for */
+    private $installationPrefixes = null;
     private $defaultTtl;
     private $lockTtl;
     private $persistent;
@@ -93,18 +95,7 @@ class sevenxValkeyCacheBlock
         $this->port = $this->iniInt( $ini, 'ValkeyCacheSettings', 'Port', 6379 );
         $this->db   = $this->iniInt( $ini, 'ValkeyCacheSettings', 'Database', 0 );
 
-        $prefix = $this->iniString( $ini, 'ValkeyCacheSettings', 'KeyPrefix', 'sevenx_valkey_cache' );
-        $prefix = rtrim( $prefix, ':' );
-        $installationHash = $this->iniString( $ini, 'ValkeyCacheSettings', 'InstallationHash', 'auto' );
-        if ( $installationHash === 'auto' )
-        {
-            $installationHash = $this->computeInstallationHash();
-        }
-        if ( $installationHash !== '' )
-        {
-            $prefix .= ':' . $installationHash;
-        }
-        $this->prefix = $prefix . ':';
+        $this->prefix = $this->prefixOfSettings( $ini, eZINI::instance( 'site.ini' ), eZSys::hostname() . '|' . eZSys::rootDir() );
 
         $this->defaultTtl = $this->iniInt( $ini, 'ValkeyCacheSettings', 'DefaultTTL', 3600 );
         $this->lockTtl = $this->iniInt( $ini, 'ValkeyCacheSettings', 'LockTTL', 30 );
@@ -373,18 +364,9 @@ class sevenxValkeyCacheBlock
         if ( !$this->enabled )
             return false;
 
-        $nodeID = (int) $nodeID;
-        $indexKey = $this->nodeIndexKey( $nodeID );
-        $keys = $this->redis->sMembers( $indexKey );
-
-        if ( is_array( $keys ) )
-        {
-            foreach ( $keys as $key )
-            {
-                $this->purgeByKey( $key );
-            }
-        }
-        $this->redis->del( $indexKey );
+        // 1.0.2.7: in the index of every siteaccess, not only the one the change was made in (the admin)
+        foreach ( $this->installationPrefixes() as $prefix )
+            $this->purgeIndex( $prefix . 'idx:node:' . (int) $nodeID );
         return true;
     }
 
@@ -396,10 +378,15 @@ class sevenxValkeyCacheBlock
         if ( !$this->enabled )
             return false;
 
-        $subtreeID = (int) $subtreeID;
-        $indexKey = $this->subtreeIndexKey( $subtreeID );
-        $keys = $this->redis->sMembers( $indexKey );
+        foreach ( $this->installationPrefixes() as $prefix )
+            $this->purgeIndex( $prefix . 'idx:subtree:' . (int) $subtreeID );
+        return true;
+    }
 
+    /** Purges every entry an index set lists, then the set. */
+    private function purgeIndex( $indexKey )
+    {
+        $keys = $this->redis->sMembers( $indexKey );
         if ( is_array( $keys ) )
         {
             foreach ( $keys as $key )
@@ -408,7 +395,6 @@ class sevenxValkeyCacheBlock
             }
         }
         $this->redis->del( $indexKey );
-        return true;
     }
 
     /**
@@ -426,7 +412,8 @@ class sevenxValkeyCacheBlock
         $this->prefetchedNodes = array();
         $this->prefetchedSubtrees = array();
 
-        self::deleteKeys( $this->redis, $this->prefix );
+        foreach ( $this->installationPrefixes() as $prefix )
+            self::deleteKeys( $this->redis, $prefix );
 
         return true;
     }
@@ -442,6 +429,10 @@ class sevenxValkeyCacheBlock
      * prefix when InstallationHash is a fixed string). Called by sevenxValkeyCacheClearListener when the kernel clears
      * its content or template-block caches.
      *
+     * 1.0.2.7: the entries of every siteaccess of the installation (installationPrefixes()). With InstallationHash=auto
+     * each siteaccess has a key prefix of its own (its database and site name), so ezcache.php --clear-id=content
+     * cleared only the siteaccess it ran for, and every other siteaccess went on serving its old views.
+     *
      * @return bool
      */
     public function clearBlocks()
@@ -452,8 +443,143 @@ class sevenxValkeyCacheBlock
         $this->localCache = array();
         $this->prefetchedNodes = array();
         $this->prefetchedSubtrees = array();
-        self::deleteKeys( $this->redis, $this->prefix, array( 'ini', 'inikeys', 'inigen' ) );
+        foreach ( $this->installationPrefixes() as $prefix )
+            self::deleteKeys( $this->redis, $prefix, array( 'ini', 'inikeys', 'inigen' ) );
         return true;
+    }
+
+    /**
+     * The key prefixes of the view caches and cache-blocks of every siteaccess of this installation that keeps them in
+     * the same Valkey database as this one: this siteaccess's own first, then those of site.ini [SiteAccessSettings]
+     * AvailableSiteAccessList[] and RelatedSiteAccessList[], each from that siteaccess's own site.ini and
+     * valkeycache.ini. A siteaccess whose settings cannot be read is left out with a warning.
+     *
+     * @return string[]
+     */
+    public function installationPrefixes()
+    {
+        if ( $this->installationPrefixes !== null )
+            return $this->installationPrefixes;
+
+        $others = array();
+        if ( class_exists( 'eZSiteAccess' ) )
+        {
+            $site = eZINI::instance( 'site.ini' );
+            $list = array();
+            foreach ( array( 'AvailableSiteAccessList', 'RelatedSiteAccessList' ) as $name )
+                if ( $site->hasVariable( 'SiteAccessSettings', $name ) && is_array( $site->variable( 'SiteAccessSettings', $name ) ) )
+                    $list = array_merge( $list, $site->variable( 'SiteAccessSettings', $name ) );
+            foreach ( array_unique( array_filter( array_map( 'strval', $list ) ) ) as $siteAccess )
+            {
+                try
+                {
+                    $valkeyIni = eZSiteAccess::getIni( $siteAccess, 'valkeycache.ini' );
+                    $siteIni = eZSiteAccess::getIni( $siteAccess, 'site.ini' );
+                    if ( !$valkeyIni || !$siteIni )
+                        continue;
+                    $others[] = array(
+                        'server' => $this->iniString( $valkeyIni, 'ValkeyCacheSettings', 'Host', '127.0.0.1' ) . ':'
+                                  . $this->iniInt( $valkeyIni, 'ValkeyCacheSettings', 'Port', 6379 ) . '/'
+                                  . $this->iniInt( $valkeyIni, 'ValkeyCacheSettings', 'Database', 0 ),
+                        // without a database and site name the hash is of the web host, unknown here, and without
+                        // any hash the prefix is the bare KeyPrefix, under which the keys of every other installation
+                        // on the server lie too: both are left out (null)
+                        'prefix' => $this->prefixOfSettings( $valkeyIni, $siteIni, null, true ),
+                    );
+                }
+                catch ( Throwable $e )
+                {
+                    eZDebug::writeWarning( "The Valkey key prefix of siteaccess '$siteAccess' cannot be read: " . $e->getMessage(), __METHOD__ );
+                }
+            }
+        }
+        $this->installationPrefixes = self::prefixesOnServer( $this->prefix, $this->host . ':' . $this->port . '/' . $this->db, $others );
+        return $this->installationPrefixes;
+    }
+
+    /**
+     * The distinct key prefixes of the siteaccesses that use server $server, $own first (pure). A siteaccess with
+     * another server, or without a prefix (null), is left out.
+     *
+     * @param string $own the prefix of the siteaccess that runs, ending in ':'
+     * @param string $server host:port/database of its connection
+     * @param array $others list of array( 'server' => host:port/database, 'prefix' => string|null )
+     * @return string[]
+     */
+    public static function prefixesOnServer( $own, $server, array $others )
+    {
+        $prefixes = array( $own );
+        foreach ( $others as $other )
+        {
+            $prefix = isset( $other['prefix'] ) ? $other['prefix'] : null;
+            if ( !is_string( $prefix ) || $prefix === '' || !isset( $other['server'] ) || $other['server'] !== $server )
+                continue;
+            if ( !in_array( $prefix, $prefixes, true ) )
+                $prefixes[] = $prefix;
+        }
+        return $prefixes;
+    }
+
+    /**
+     * The key prefix of a siteaccess from its valkeycache.ini and site.ini: KeyPrefix, then the InstallationHash (with
+     * auto, installationHash() of its database and site name), ending in ':'.
+     *
+     * @param eZINI $valkeyIni
+     * @param eZINI $siteIni
+     * @param string|null $fallbackSeed the seed without a database and site name; null: no prefix (null returned)
+     * @param bool $requireHash true: null for a prefix without an installation hash (InstallationHash empty)
+     * @return string|null
+     */
+    private function prefixOfSettings( $valkeyIni, $siteIni, $fallbackSeed, $requireHash = false )
+    {
+        $installationHash = $this->iniString( $valkeyIni, 'ValkeyCacheSettings', 'InstallationHash', 'auto' );
+        if ( $installationHash === 'auto' )
+        {
+            $installationHash = self::installationHash( $this->iniValue( $siteIni, 'DatabaseSettings', 'Database', '' ),
+                                                        $this->iniValue( $siteIni, 'SiteSettings', 'SiteName', '' ), $fallbackSeed );
+            if ( $installationHash === null )
+                return null;
+        }
+        if ( $requireHash && trim( (string) $installationHash ) === '' )
+            return null;
+        return self::keyPrefix( $this->iniString( $valkeyIni, 'ValkeyCacheSettings', 'KeyPrefix', 'sevenx_valkey_cache' ), $installationHash );
+    }
+
+    /**
+     * KeyPrefix and the installation hash as one key prefix, ending in ':' (pure).
+     *
+     * @param string $keyPrefix
+     * @param string $installationHash '' for none
+     * @return string
+     */
+    public static function keyPrefix( $keyPrefix, $installationHash )
+    {
+        $prefix = rtrim( (string) $keyPrefix, ':' );
+        if ( (string) $installationHash !== '' )
+            $prefix .= ':' . $installationHash;
+        return $prefix . ':';
+    }
+
+    /**
+     * The installation hash of InstallationHash=auto (pure): the first 16 hex digits of the SHA-256 of
+     * "<database>|<site name>", or of $fallbackSeed when both are empty (null: none).
+     *
+     * @param string $database
+     * @param string $siteName
+     * @param string|null $fallbackSeed
+     * @return string|null
+     */
+    public static function installationHash( $database, $siteName, $fallbackSeed )
+    {
+        $seed = trim( (string) $database ) . '|' . trim( (string) $siteName );
+        if ( $seed === '|' )
+        {
+            if ( $fallbackSeed === null )
+                return null;
+            $seed = (string) $fallbackSeed;
+        }
+        // SHA-256 (not bcrypt): a cache key must be deterministic and fast
+        return substr( hash( 'sha256', $seed ), 0, 16 );
     }
 
     /**
@@ -636,32 +762,6 @@ class sevenxValkeyCacheBlock
 
         usleep( $this->retryDelay );
         return $this->get( $cacheKeys, true, $tries + 1 );
-    }
-
-    /**
-     * Build a short, deterministic hash that uniquely identifies this installation.
-     *
-     * The hash is based on the database name and site name. If those cannot be
-     * determined it falls back to the filesystem root and hostname. This makes it
-     * safe to run many eZ Publish / Exponential sites on a single Redis/Valkey
-     * instance even when the operator forgets to set KeyPrefix manually.
-     */
-    private function computeInstallationHash()
-    {
-        $siteIni = eZINI::instance( 'site.ini' );
-
-        $database = $this->iniValue( $siteIni, 'DatabaseSettings', 'Database', '' );
-        $siteName = $this->iniValue( $siteIni, 'SiteSettings', 'SiteName', '' );
-
-        $seed = trim( $database ) . '|' . trim( $siteName );
-        if ( $seed === '|' )
-        {
-            $seed = eZSys::hostname() . '|' . eZSys::rootDir();
-        }
-
-        // Use SHA-256 (not bcrypt) because cache key generation must be
-        // deterministic and fast. bcrypt uses random salts and is too slow here.
-        return substr( hash( 'sha256', $seed ), 0, 16 );
     }
 
     private function iniValue( $ini, $section, $variable, $default )
