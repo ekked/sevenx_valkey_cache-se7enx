@@ -246,6 +246,15 @@ Before, eZINI's first use of it stopped with "Class Redis not found" where the
 extension was missing; it now reports itself disabled and the INI files are
 read as usual.
 
+In 1.0.2.7 a clear covers every siteaccess of the installation. With
+`InstallationHash=auto` each siteaccess with a site name of its own has a key
+prefix of its own, and a clear (ezcache.php `--clear-id=content`, Setup > Cache)
+or a publish used to reach only the siteaccess it ran in. The clear, the flush
+and the purge by node and subtree now cover the prefixes of every siteaccess of
+`AvailableSiteAccessList[]` and `RelatedSiteAccessList[]` that uses the same
+Valkey server and database. A siteaccess without an installation hash is never
+cleared from another one. The prefixes themselves are unchanged.
+
 ## Implementation notes
 
 The extension deliberately follows the architecture of the `mugo_memcache`
