@@ -141,6 +141,14 @@ number of INI files it reads:
 * `IniSharedAcrossHosts=enabled` keeps one copy for all web hosts of the
   installation, instead of one per host name. A compiled INI file is the same
   for every host of a siteaccess.
+* `IniNodeFingerprint=enabled` (the default since 1.0.2.8) also keys each
+  compiled array by the content of that INI's settings files on the node that
+  reads it. Nodes that share one Valkey but set an INI differently (a per-node
+  override, such as a Katalyst transport) each keep their own copy of that INI
+  and still share every other one. Before, whichever node compiled an INI last
+  decided its values for all nodes. The fingerprints are worked out once per
+  INI generation (a walk of `settings/` and `extension/*/settings/`, about
+  70 ms) and kept in APCu.
 
 Since 1.0.2.5 the generation is a random token, not a counter: a flush that
 deleted the counter made it start again at 0 and meet the arrays of before the

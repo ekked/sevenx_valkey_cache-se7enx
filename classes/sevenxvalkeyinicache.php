@@ -72,6 +72,13 @@ class sevenxValkeyINICache
      */
     private $localCache = array();
 
+    /** 1.0.2.8: whether an INI array is keyed by the content of its settings files on this node (IniNodeFingerprint) */
+    private $nodeFingerprint = true;
+    /** @var array|null INI name => fingerprint of its settings files on this node (settingsFingerprints()) */
+    private $fingerprints = null;
+    /** @var string|null the generation $fingerprints was worked out in */
+    private $fingerprintGeneration = null;
+
     public static function instance()
     {
         if ( !isset( self::$instance ) )
@@ -111,6 +118,7 @@ class sevenxValkeyINICache
         $this->iniTTL = max( 60, (int) $settings['IniTTL'] );
         $this->iniJitter = max( 0, (int) $settings['IniTTLJitter'] );
         $this->apcu = $settings['IniLocalCache'] === 'enabled' && function_exists( 'apcu_enabled' ) && apcu_enabled();
+        $this->nodeFingerprint = $settings['IniNodeFingerprint'] !== 'disabled';
 
         $host = $settings['Host'];
         $port = (int) $settings['Port'];
@@ -162,6 +170,7 @@ class sevenxValkeyINICache
             'Persistent'       => 'disabled',
             'IniLocalCache'    => 'enabled',
             'IniSharedAcrossHosts' => 'disabled',
+            'IniNodeFingerprint' => 'enabled',
             'IniTTL'           => 86400,
             'IniTTLJitter'     => 8640,
             'ReadHost'         => '',
@@ -246,10 +255,108 @@ class sevenxValkeyINICache
 
     /**
      * Field name inside the INI hash for a given compiled cache file.
+     *
+     * 1.0.2.8: with IniNodeFingerprint (the default) the field also carries the fingerprint of the settings files of
+     * that INI on this node (settingsFingerprints()). The nodes of a cluster share the compiled array of an INI whose
+     * files are the same on all of them, and each node keeps its own of an INI whose files differ there (a per-node
+     * override such as katalyst.ini Transport). Before, the node that compiled last decided for every node: with
+     * IniSharedAcrossHosts=enabled one node read the other node's per-node values.
      */
     private function iniField( $cachedFile )
     {
-        return md5( $cachedFile );
+        $field = md5( $cachedFile );
+        if ( !$this->nodeFingerprint )
+            return $field;
+        $fingerprints = $this->settingsFingerprints();
+        $name = self::iniNameOfCacheFile( $cachedFile );
+        return $field . ':' . ( isset( $fingerprints[$name] ) ? $fingerprints[$name] : '0' );
+    }
+
+    /**
+     * The INI name a compiled cache file belongs to (pure): eZINI names it "<name before the first dot>-<md5>.php",
+     * so "katalyst" for katalyst.ini.
+     *
+     * @param string $cachedFile
+     * @return string
+     */
+    public static function iniNameOfCacheFile( $cachedFile )
+    {
+        return preg_replace( '/-[0-9a-f]{32}\.php$/', '', basename( (string) $cachedFile ) );
+    }
+
+    /**
+     * The fingerprint of every INI's settings files on this node, worked out once per generation of the INI arrays
+     * (kept in this process and in APCu): a settings change takes effect with the INI cache clear that follows it,
+     * which raises the generation.
+     *
+     * @return array INI name => fingerprint
+     */
+    private function settingsFingerprints()
+    {
+        $generation = $this->generation();
+        if ( $this->fingerprints !== null && $this->fingerprintGeneration === $generation )
+            return $this->fingerprints;
+        $apcuKey = 'svc-inifp:' . substr( hash( 'sha256', self::installationRoot() ), 0, 16 ) . ':g' . $generation;
+        $value = null;
+        if ( $this->apcu )
+        {
+            $value = apcu_fetch( $apcuKey, $found );
+            if ( !$found || !is_array( $value ) )
+                $value = null;
+        }
+        if ( $value === null )
+        {
+            $value = self::computeSettingsFingerprints( self::installationRoot() );
+            if ( $this->apcu )
+                @apcu_store( $apcuKey, $value, $this->iniTTL );
+        }
+        $this->fingerprintGeneration = $generation;
+        return $this->fingerprints = $value;
+    }
+
+    /**
+     * Per INI name, a short hash of the path and content of every settings file of that name below the installation's
+     * settings/ folder and every extension/<name>/settings/ folder, links followed (each real folder once). A file
+     * counts for the INI "x" when its name is x.ini, x.ini.append or x.ini.append.php; backups (x.ini.append.php.bak)
+     * do not. Pure but for reading the files.
+     *
+     * @param string $root the installation root
+     * @return array INI name => 12 hex digits
+     */
+    public static function computeSettingsFingerprints( $root )
+    {
+        $root = rtrim( (string) $root, '/' );
+        $todo = array_merge( is_dir( "$root/settings" ) ? array( "$root/settings" ) : array(),
+                             glob( "$root/extension/*/settings", GLOB_ONLYDIR ) ?: array() );
+        $seen = array();
+        $byName = array();
+        while ( $todo )
+        {
+            $dir = array_pop( $todo );
+            $real = realpath( $dir );
+            if ( $real === false || isset( $seen[$real] ) )
+                continue;
+            $seen[$real] = true;
+            $entries = @scandir( $dir );
+            if ( !$entries )
+                continue;
+            foreach ( $entries as $entry )
+            {
+                if ( $entry === '.' || $entry === '..' )
+                    continue;
+                $path = $dir . '/' . $entry;
+                if ( is_dir( $path ) )
+                    $todo[] = $path;
+                else if ( preg_match( '/^([^.]+)\.ini(?:\.append)?(?:\.php)?$/', $entry, $m ) )
+                    $byName[$m[1]][] = substr( $path, strlen( $root ) ) . '=' . md5_file( $path );
+            }
+        }
+        foreach ( $byName as $name => $list )
+        {
+            sort( $list );
+            $byName[$name] = substr( sha1( implode( "\n", $list ) ), 0, 12 );
+        }
+        return $byName;
     }
 
     public function isEnabled()
