@@ -58,7 +58,7 @@ IniLocalCache=enabled
 # files and siteaccess it was built from.
 IniSharedAcrossHosts=enabled
 # 1.0.2.8: each compiled array is also keyed by the content of its settings files on this node (the files of that
-# INI below settings/ and extension/*/settings/), worked out once per INI generation. The nodes of a cluster share
+# INI below settings/ and the settings/ folder of every extension), worked out once per INI generation. The nodes of a cluster share
 # the arrays of the INIs they set alike and each keeps its own of an INI set differently there (a per-node override),
 # so no node reads another node's per-node values. disabled: keyed by the file name alone, as before.
 IniNodeFingerprint=enabled
