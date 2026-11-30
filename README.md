@@ -255,6 +255,14 @@ and the purge by node and subtree now cover the prefixes of every siteaccess of
 Valkey server and database. A siteaccess without an installation hash is never
 cleared from another one. The prefixes themselves are unchanged.
 
+Since then, only siteaccesses that read the same content database (site.ini
+`[DatabaseSettings]` implementation, server, port and database) are included:
+a node id of another database is another node. A publish in the administration
+therefore purges the changed nodes from the views of every front siteaccess of
+the site at once, and nothing else. The template-block expiry and the kernel's
+HTTP cache purges are global already (one expiry file, one shared purge state),
+so they had no such gap.
+
 ## Implementation notes
 
 The extension deliberately follows the architecture of the `mugo_memcache`

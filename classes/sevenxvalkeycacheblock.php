@@ -485,6 +485,8 @@ class sevenxValkeyCacheBlock
                         // any hash the prefix is the bare KeyPrefix, under which the keys of every other installation
                         // on the server lie too: both are left out (null)
                         'prefix' => $this->prefixOfSettings( $valkeyIni, $siteIni, null, true ),
+                        // 1.0.2.8: the content database it shows; node ids are only the same nodes in the same database
+                        'database' => $this->databaseOf( $siteIni ),
                     );
                 }
                 catch ( Throwable $e )
@@ -493,26 +495,47 @@ class sevenxValkeyCacheBlock
                 }
             }
         }
-        $this->installationPrefixes = self::prefixesOnServer( $this->prefix, $this->host . ':' . $this->port . '/' . $this->db, $others );
+        $this->installationPrefixes = self::prefixesOnServer( $this->prefix, $this->host . ':' . $this->port . '/' . $this->db, $others,
+                                                              $this->databaseOf( eZINI::instance( 'site.ini' ) ) );
         return $this->installationPrefixes;
     }
 
     /**
+     * The content database a siteaccess reads, as one string: site.ini [DatabaseSettings] DatabaseImplementation,
+     * Server, Port and Database ('' when none is set).
+     *
+     * @param eZINI $siteIni
+     * @return string
+     */
+    private function databaseOf( $siteIni )
+    {
+        $parts = array();
+        foreach ( array( 'DatabaseImplementation', 'Server', 'Port', 'Database' ) as $name )
+            $parts[] = strtolower( trim( (string) $this->iniValue( $siteIni, 'DatabaseSettings', $name, '' ) ) );
+        return implode( '|', $parts );
+    }
+
+    /**
      * The distinct key prefixes of the siteaccesses that use server $server, $own first (pure). A siteaccess with
-     * another server, or without a prefix (null), is left out.
+     * another server, or without a prefix (null), is left out, and (1.0.2.8) with $database given, a siteaccess that
+     * reads another content database: its node ids are other nodes, and clearing them would only waste its cache.
      *
      * @param string $own the prefix of the siteaccess that runs, ending in ':'
      * @param string $server host:port/database of its connection
-     * @param array $others list of array( 'server' => host:port/database, 'prefix' => string|null )
+     * @param array $others list of array( 'server' => host:port/database, 'prefix' => string|null,
+     *                      'database' => databaseOf() of its site.ini, optional )
+     * @param string|null $database databaseOf() of the siteaccess that runs; null: not compared
      * @return string[]
      */
-    public static function prefixesOnServer( $own, $server, array $others )
+    public static function prefixesOnServer( $own, $server, array $others, $database = null )
     {
         $prefixes = array( $own );
         foreach ( $others as $other )
         {
             $prefix = isset( $other['prefix'] ) ? $other['prefix'] : null;
             if ( !is_string( $prefix ) || $prefix === '' || !isset( $other['server'] ) || $other['server'] !== $server )
+                continue;
+            if ( $database !== null && isset( $other['database'] ) && $other['database'] !== $database )
                 continue;
             if ( !in_array( $prefix, $prefixes, true ) )
                 $prefixes[] = $prefix;

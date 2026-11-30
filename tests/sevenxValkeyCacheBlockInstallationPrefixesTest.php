@@ -47,6 +47,28 @@ class sevenxValkeyCacheBlockInstallationPrefixesTest extends PHPUnit\Framework\T
             array( 'server' => self::SERVER, 'prefix' => $p ), array( 'server' => self::SERVER, 'prefix' => $p ) ) ) );
     }
 
+    public function testAPublishInTheAdminPurgesTheFrontSiteaccessesOfTheSameDatabaseOnly()
+    {
+        // se7enx.com, 2026-11-29: an editor published in admin7x ("7x Admin!"), and network.se7enx.com (sevenx_xne,
+        // "Exponential Network") and se7enx.com (se7enx, "7x") kept serving the old page from their own prefixes
+        $db = 'pgsql|10.77.0.2|5432|exp_com';
+        $admin = sevenxValkeyCacheBlock::keyPrefix( 'sevenx_valkey_cache', sevenxValkeyCacheBlock::installationHash( 'exp_com', '7x Admin!', null ) );
+        $network = sevenxValkeyCacheBlock::keyPrefix( 'sevenx_valkey_cache', sevenxValkeyCacheBlock::installationHash( 'exp_com', 'Exponential Network', null ) );
+        $site = sevenxValkeyCacheBlock::keyPrefix( 'sevenx_valkey_cache', sevenxValkeyCacheBlock::installationHash( 'exp_com', '7x', null ) );
+        $otherSite = sevenxValkeyCacheBlock::keyPrefix( 'sevenx_valkey_cache', sevenxValkeyCacheBlock::installationHash( 'other_db', 'Other', null ) );
+        $prefixes = sevenxValkeyCacheBlock::prefixesOnServer( $admin, self::SERVER, array(
+            array( 'server' => self::SERVER, 'prefix' => $network, 'database' => $db ),
+            array( 'server' => self::SERVER, 'prefix' => $site, 'database' => $db ),
+            array( 'server' => self::SERVER, 'prefix' => $otherSite, 'database' => 'pgsql|10.77.0.2|5432|other_db' ),
+        ), $db );
+        $this->assertSame( array( $admin, $network, $site ), $prefixes, 'both front siteaccesses, not the one of another database' );
+        $this->assertCount( 4, sevenxValkeyCacheBlock::prefixesOnServer( $admin, self::SERVER, array(
+            array( 'server' => self::SERVER, 'prefix' => $network, 'database' => $db ),
+            array( 'server' => self::SERVER, 'prefix' => $site, 'database' => $db ),
+            array( 'server' => self::SERVER, 'prefix' => $otherSite, 'database' => 'pgsql|10.77.0.2|5432|other_db' ),
+        ) ), 'without the database to compare, as 1.0.2.7 did' );
+    }
+
     public function testAnotherServerOrNoPrefixIsLeftOut()
     {
         $own = 'sevenx_valkey_cache:aaaa:';
