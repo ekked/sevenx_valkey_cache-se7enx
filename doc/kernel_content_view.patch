@@ -1,8 +1,19 @@
 diff --git kernel/content/view.php kernel/content/view.php
-index 38a606a7d7..244c5a8e4c 100644
 --- kernel/content/view.php
 +++ kernel/content/view.php
-@@ -180,14 +180,18 @@ else
+@@ -167,7 +167,10 @@
+             "NodeID", "Module", "tpl", "LanguageCode", "ViewMode", "Offset", "ini", "viewParameters", "collectionAttributes", "validation"
+         )
+     );
+-    if ( $viewCacheEnabled )
++    // Signed-in visitors never use the shared Valkey view cache: ViewCacheTweaks ignore_userroles
++    // keeps their roles out of the key, so what they see (edit and remove buttons) would be
++    // served to everybody. They render live. (2026-12-02)
++    if ( $viewCacheEnabled && !eZUser::isCurrentUserRegistered() )
+     {
+         $cacheFileArray = eZNodeviewfunctions::generateViewCacheFile(
+             eZUser::currentUser(),
+@@ -180,14 +183,29 @@
              false
          );
  
@@ -24,7 +35,18 @@ index 38a606a7d7..244c5a8e4c 100644
 +
 +            $result = $data['content']; // Return the $Result array
 +
-+            $sevenxValkeyCacheBlock->put( $cacheFileArray['cache_path'], $result, 3600, 0, $NodeID );
++            // A view that may not be stored (its template set cache_ttl=0) is never kept; the
++            // generation lock taken by get() is released so waiting requests render it themselves.
++            if ( !empty( $data['store'] ) )
++            {
++                $cacheTTL = ( is_array( $result ) && isset( $result['cache_ttl'] ) && $result['cache_ttl'] > 0 )
++                    ? (int) $result['cache_ttl'] : 3600;
++                $sevenxValkeyCacheBlock->put( $cacheFileArray['cache_path'], $result, $cacheTTL, 0, $NodeID );
++            }
++            else
++            {
++                $sevenxValkeyCacheBlock->purge( $cacheFileArray['cache_path'] );
++            }
 +        }
  
          // check if $result is an array (could also be eZClusterFileFailure) and contains responseHeaders
