@@ -37,7 +37,7 @@ diff --git kernel/content/view.php kernel/content/view.php
 +
 +            // A view that may not be stored (its template set cache_ttl=0) is never kept; the
 +            // generation lock taken by get() is released so waiting requests render it themselves.
-+            if ( !empty( $data['store'] ) )
++            if ( !empty( $data['store'] ) && empty( $result['no_cache'] ) && ( !isset( $result['cache_ttl'] ) || $result['cache_ttl'] != 0 ) )
 +            {
 +                $cacheTTL = ( is_array( $result ) && isset( $result['cache_ttl'] ) && $result['cache_ttl'] > 0 )
 +                    ? (int) $result['cache_ttl'] : 3600;
