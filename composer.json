@@ -1,7 +1,7 @@
 {
     "name": "se7enxweb/sevenx_valkey_cache",
     "description": "Redis/Valkey backed cache handler for Exponential / eZ Publish Legacy. Replaces disk file storage for template blocks and content view caches.",
-    "type": "ezpublish-legacy-extension",
+    "type": "exponential-extension",
     "keywords": [ "eZ Publish", "eZ Publish Legacy", "Exponential", "cache", "redis", "valkey", "cluster", "performance" ],
     "homepage": "https://se7enx.com",
     "license": "GPL-2.0-or-later",
@@ -16,13 +16,14 @@
     "minimum-stability": "dev",
     "require": {
         "php": ">=8.0",
-        "se7enxweb/exponential-legacy-installer": "*"
+        "se7enxweb/exponential-legacy-installer": "^2.2.6"
     },
     "suggest": {
         "ext-redis": "The PHP Redis extension is used to connect to Redis/Valkey servers",
         "ext-igbinary": "igbinary provides faster and more compact serialization than the default PHP serializer"
     },
     "extra": {
+        "exponential-extension-name": "sevenx_valkey_cache",
         "ezpublish-legacy-extension-name": "sevenx_valkey_cache"
     }
 }
