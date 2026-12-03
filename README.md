@@ -271,6 +271,18 @@ the site at once, and nothing else. The template-block expiry and the kernel's
 HTTP cache purges are global already (one expiry file, one shared purge state),
 so they had no such gap.
 
+In 1.0.2.9 the kernel view patch (`doc/kernel_content_view.patch`) keeps
+signed-in visitors out of the shared view cache. The cache key leaves out the
+user's roles (ViewCacheTweaks `ignore_userroles`), so a page rendered for an
+editor, with its edit and remove buttons, could be served to anonymous
+visitors; signed-in visitors now neither read nor write it and render live. A
+view whose template sets `cache_ttl=0` (the view result's `no_cache` flag) is
+never stored, and the generation lock it took is released so waiting requests
+render it themselves. A positive `cache_ttl` is used as the lifetime instead of
+the fixed 3600 seconds. Kernels already patched need the new patch applied;
+The Exponential 6.0.15 kernel line carries the same logic in
+`kernel/private/classes/views/content/view.php` since 6fc5e24e2f.
+
 ## Implementation notes
 
 The extension deliberately follows the architecture of the `mugo_memcache`
