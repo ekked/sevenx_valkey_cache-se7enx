@@ -327,3 +327,5 @@ All other `*.se7enx.com`, `*.ezpublish.se7enx.com`, `*.exponential.earth` and
 related eZ installations do not yet have the extension or the required kernel
 hooks. The full rollout status (including kernel patch state per docroot) is
 tracked in `/root/bin/doc/SEVENX_VALKEY_CACHE_ROLLOUT.md`.
+
+**Official status:** Officially Supported for Exponential 6.

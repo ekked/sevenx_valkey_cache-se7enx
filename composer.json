@@ -23,6 +23,7 @@
         "ext-igbinary": "igbinary provides faster and more compact serialization than the default PHP serializer"
     },
     "extra": {
+        "exponential": { "status": "supported" },
         "exponential-extension-name": "sevenx_valkey_cache",
         "ezpublish-legacy-extension-name": "sevenx_valkey_cache"
     }
