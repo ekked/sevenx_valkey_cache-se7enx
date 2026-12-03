@@ -150,6 +150,20 @@ number of INI files it reads:
   INI generation (a walk of `settings/` and `extension/*/settings/`, about
   70 ms) and kept in APCu.
 
+Since 1.0.2.10 the INI arrays in Valkey are a kernel cache item of their own,
+"Valkey INI cache" (`valkey_ini`, tag `ini`, `[Cache_valkey_ini]` in the
+extension's `site.ini.append.php`). `ezcache.php --clear-tag=ini`,
+`--clear-id=valkey_ini`, `--clear-all` and Setup > Cache raise the generation
+on every 6.0.15 kernel, also the stable one that clears only the INI caches on
+disk. `--clear-id=ini` alone reaches only the kernel's own item on such a
+kernel (the command takes the first item of an id), so use
+`--clear-id=ini,valkey_ini` or `--clear-tag=ini` there. A kernel that has
+`eZCache::clearValkeyINICache()` clears Valkey itself with its `ini` and
+`global_ini` items, and the extension's item then does nothing, so a clear
+never raises the generation more often than before. Web workers that keep
+settings in memory (Velocity) still need a restart to read changed settings,
+as with any INI change.
+
 Since 1.0.2.5 the generation is a random token, not a counter: a flush that
 deleted the counter made it start again at 0 and meet the arrays of before the
 last clear. The hashes written by versions before 1.0.2.3 are never read; the

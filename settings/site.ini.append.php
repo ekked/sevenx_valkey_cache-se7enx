@@ -10,6 +10,18 @@ ExtensionAutoloadPath[]=sevenx_valkey_cache
 # {valkey-block} entries kept in Valkey are cleared with the kernel's own. Needs Exponential 6.0.15 or later;
 # an older kernel does not read this setting.
 ClearListeners[]=sevenxValkeyCacheClearListener
+# 1.0.2.10: the compiled INI arrays kept in Valkey are a cache item of their own, tagged ini, so
+# ezcache.php --clear-tag=ini, --clear-id=valkey_ini, --clear-all and Setup > Cache clear them on every
+# 6.0.15 kernel, including the stable one that has no eZCache::clearValkeyINICache(). On a kernel that has
+# it, the kernel clears them with its ini and global_ini items and this one does nothing.
+CacheItems[]=valkey_ini
+
+[Cache_valkey_ini]
+name=Valkey INI cache
+id=valkey_ini
+tags[]=ini
+class=sevenxValkeyINICacheClearItem
+purgeClass=sevenxValkeyINICacheClearItem
 
 [ContentSettings]
 # Enable the static cache handler so node/subtree changes can purge cached content.
