@@ -402,7 +402,9 @@ class sevenxValkeyINICache
     /** The key of one INI array in one generation */
     private function entryKey( $generation, $field )
     {
-        return $this->prefix . 'ini:g' . $generation . ':' . $field;
+        // 1.0.2.10: entries written through igbinary are kept apart from those written through the PHP serializer: a
+        // process of the other kind cannot read them and would write its own over them on every request
+        return $this->prefix . 'ini:g' . $generation . ':' . ( $this->serializer === 2 ? 'i:' : '' ) . $field;
     }
 
     /** The APCu key of one INI array in one generation */
@@ -445,14 +447,14 @@ class sevenxValkeyINICache
         {
             try
             {
-                $g = $this->reader()->get( $this->generationKey() );
+                $g = self::generationOf( $this->rawGet( $this->reader(), $this->generationKey() ) );
                 if ( !self::validGeneration( $g ) )
                 {
                     // 1.0.2.5: no generation (never set, or deleted by a flush of the key prefix): a new one, never 0 or
                     // an old number, so arrays kept under an earlier generation are never taken as current again
                     $new = self::newGeneration();
-                    $this->redis->set( $this->generationKey(), $new, array( 'nx' ) );
-                    $g = $this->redis->get( $this->generationKey() );
+                    $this->rawSet( $this->generationKey(), $new, array( 'nx' ) );
+                    $g = self::generationOf( $this->rawGet( $this->redis, $this->generationKey() ) );
                 }
             }
             catch ( Exception $e )
@@ -463,6 +465,59 @@ class sevenxValkeyINICache
             $this->generation = self::validGeneration( $g ) ? (string) $g : 'x' . self::newGeneration();
         }
         return $this->generation;
+    }
+
+    /**
+     * 1.0.2.10: the generation is stored as a plain string, without the connection's serializer, so processes with
+     * igbinary and without it (a CLI PHP and a web PHP of the same installation) read the same generation. Before, a
+     * clear from a PHP with igbinary wrote a value the others could not read: they worked with a generation of their
+     * own request, so they never kept a compiled INI array, and a clear from them never reached the first.
+     */
+    private function rawGet( $conn, $key )
+    {
+        $old = $conn->getOption( Redis::OPT_SERIALIZER );
+        $conn->setOption( Redis::OPT_SERIALIZER, 0 );
+        try
+        {
+            return $conn->get( $key );
+        }
+        finally
+        {
+            $conn->setOption( Redis::OPT_SERIALIZER, $old );
+        }
+    }
+
+    /** Writes the generation as a plain string (rawGet()) */
+    private function rawSet( $key, $value, $options = null )
+    {
+        $old = $this->redis->getOption( Redis::OPT_SERIALIZER );
+        $this->redis->setOption( Redis::OPT_SERIALIZER, 0 );
+        try
+        {
+            return $options === null ? $this->redis->set( $key, $value ) : $this->redis->set( $key, $value, $options );
+        }
+        finally
+        {
+            $this->redis->setOption( Redis::OPT_SERIALIZER, $old );
+        }
+    }
+
+    /**
+     * The generation in a value read without a serializer (pure): the plain token, or the token inside a value that
+     * a version before 1.0.2.10 wrote through the PHP serializer (s:18:"...";) or igbinary (a binary header, then the
+     * string). Anything else is no generation (false).
+     */
+    public static function generationOf( $raw )
+    {
+        if ( !is_string( $raw ) )
+            return false;
+        if ( self::validGeneration( $raw ) )
+            return $raw;
+        if ( preg_match( '/^s:\d+:"([a-z0-9]{13,32})";$/', $raw, $m ) && self::validGeneration( $m[1] ) )
+            return $m[1];
+        if ( strncmp( $raw, "\x00\x00\x00\x02", 4 ) === 0 && preg_match( '/([a-z0-9]{13,32})$/', $raw, $m ) && self::validGeneration( $m[1] ) )
+            return $m[1];
+        return false;
     }
 
     /** A new generation: unique, never a number used before (pure but for the random part). */
@@ -485,7 +540,7 @@ class sevenxValkeyINICache
         try
         {
             // 1.0.2.5: a new random generation, not a counter: a deleted key that starts again at 1 met old entries
-            $this->redis->set( $this->generationKey(), self::newGeneration() );
+            $this->rawSet( $this->generationKey(), self::newGeneration() );
             return true;
         }
         catch ( Exception $e )

@@ -31,6 +31,10 @@ class sevenxValkeyINICacheClearTestRedis
     public function del( $k ) { $had = isset( $this->data[$k] ); unset( $this->data[$k] ); return $had ? 1 : 0; }
     public function scan( &$it, $pattern = null ) { $this->scans++; return false; }
     public function keys( $pattern ) { $this->scans++; return array(); }
+    // the generation is read and written without the serializer (1.0.2.10); the stand-in keeps values as given
+    public $serializer = 1;
+    public function getOption( $o ) { return $this->serializer; }
+    public function setOption( $o, $v ) { $this->serializer = $v; return true; }
 }
 
 class sevenxValkeyINICacheClearTest extends PHPUnit\Framework\TestCase
@@ -285,5 +289,29 @@ class sevenxValkeyINICacheClearTest extends PHPUnit\Framework\TestCase
         $this->redis->data['sevenx_valkey_cache:aaaaaaaaaaaaaaaa:ini'] = array( 'x' => 1 );
         $this->assertFalse( $this->host( 'aaaaaaaaaaaaaaaa', false )->clear() );
         $this->assertArrayHasKey( 'sevenx_valkey_cache:aaaaaaaaaaaaaaaa:ini', $this->redis->data );
+    }
+
+    /** 1.0.2.10: a generation written through the PHP serializer or igbinary by an older version is still read */
+    public function testGenerationOfReadsPlainAndOlderSerializedValues()
+    {
+        $g = 'tpgazn021096cc437a';
+        $this->assertSame( $g, sevenxValkeyINICache::generationOf( $g ) );
+        $this->assertSame( $g, sevenxValkeyINICache::generationOf( 's:18:"' . $g . '";' ) );
+        $this->assertSame( $g, sevenxValkeyINICache::generationOf( hex2bin( '000000021112' ) . $g ) );
+        $this->assertFalse( sevenxValkeyINICache::generationOf( false ) );
+        $this->assertFalse( sevenxValkeyINICache::generationOf( '12345678901234' ) );
+        $this->assertFalse( sevenxValkeyINICache::generationOf( 'garbage' . chr( 0 ) ) );
+    }
+
+    /** 1.0.2.10: the generation is written as a plain string, whatever serializer the connection has */
+    public function testTheGenerationIsWrittenWithoutTheSerializer()
+    {
+        $this->redis->serializer = 2;
+        $host = $this->host( 'h1' );
+        $host->clear();
+        $values = array_filter( $this->redis->data, function ( $k ) { return strpos( $k, ':inigen:' ) !== false; }, ARRAY_FILTER_USE_KEY );
+        $this->assertCount( 1, $values );
+        $this->assertTrue( sevenxValkeyINICache::validGeneration( reset( $values ) ) );
+        $this->assertSame( 2, $this->redis->serializer, 'the connection gets its serializer back' );
     }
 }

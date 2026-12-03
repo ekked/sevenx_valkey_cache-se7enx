@@ -164,6 +164,14 @@ never raises the generation more often than before. Web workers that keep
 settings in memory (Velocity) still need a restart to read changed settings,
 as with any INI change.
 
+Since 1.0.2.10 the generation is stored as a plain string, without the
+connection's serializer, and the arrays written through igbinary have keys of
+their own. A PHP with igbinary and one without it (a command line PHP and the
+web PHP of one installation) now read the same generation: before, a clear
+from a PHP with igbinary left a value the others could not read, so they kept
+no compiled INI array at all, and their own clears never reached the first.
+Values written by earlier versions are still read.
+
 Since 1.0.2.5 the generation is a random token, not a counter: a flush that
 deleted the counter made it start again at 0 and meet the arrays of before the
 last clear. The hashes written by versions before 1.0.2.3 are never read; the
