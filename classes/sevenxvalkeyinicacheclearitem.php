@@ -37,22 +37,26 @@ class sevenxValkeyINICacheClearItem
      * @param array $cacheItem the kernel's cache item (unused)
      * @param object|null $cache the INI cache (tests); null: sevenxValkeyINICache::instance()
      * @param bool|null $kernelHook whether the kernel has its own hook (tests); null: found out
-     * @return bool whether the arrays in Valkey were cleared by this call
+     * @return bool false only when the arrays could not be cleared (Valkey gone away mid-clear). Nothing to do is no
+     *              failure: when the kernel clears Valkey itself, or the INI cache in Valkey is off, this returns true.
+     *              Kernels since PR #396 (2026-11-30) count an item whose clear returns false as failed, and
+     *              ezcache.php --clear-tag=ini then ended with "Could not clear Valkey INI cache (valkey_ini)" on every
+     *              kernel that has the hook (exponential.earth, 2026-12-08), although nothing was left in Valkey
      */
     public static function clearCache( $cacheItem = array(), $cache = null, $kernelHook = null )
     {
         if ( $kernelHook === null )
             $kernelHook = self::kernelClearsValkeyINICache();
         if ( $kernelHook )
-            return false;
+            return true;
         if ( $cache === null )
         {
             if ( !class_exists( 'sevenxValkeyINICache' ) )
-                return false;
+                return true;
             $cache = sevenxValkeyINICache::instance();
         }
         if ( !$cache->isEnabled() )
-            return false;
+            return true;
         try
         {
             return (bool)$cache->clear();

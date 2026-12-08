@@ -41,8 +41,9 @@ class sevenxValkeyINICacheClearItemTest extends PHPUnit\Framework\TestCase
     public function testNeverClearsWhenTheKernelHasTheHook()
     {
         $cache = new sevenxValkeyINICacheClearItemTestCache();
-        $this->assertFalse( sevenxValkeyINICacheClearItem::clearCache( array( 'id' => 'valkey_ini' ), $cache, true ) );
-        $this->assertFalse( sevenxValkeyINICacheClearItem::purgeCache( array( 'id' => 'valkey_ini' ), $cache, true ) );
+        // nothing to do is no failure: kernels since #396 count a false as "Could not clear" (1.0.2.12)
+        $this->assertTrue( sevenxValkeyINICacheClearItem::clearCache( array( 'id' => 'valkey_ini' ), $cache, true ) );
+        $this->assertTrue( sevenxValkeyINICacheClearItem::purgeCache( array( 'id' => 'valkey_ini' ), $cache, true ) );
         $this->assertSame( 0, $cache->clears, 'the kernel clears Valkey itself; a second clear would raise the generation again' );
     }
 
@@ -57,7 +58,7 @@ class sevenxValkeyINICacheClearItemTest extends PHPUnit\Framework\TestCase
     {
         $cache = new sevenxValkeyINICacheClearItemTestCache();
         $cache->enabled = false;
-        $this->assertFalse( sevenxValkeyINICacheClearItem::clearCache( array(), $cache, false ) );
+        $this->assertTrue( sevenxValkeyINICacheClearItem::clearCache( array(), $cache, false ), 'off: nothing to clear, no failure' );
         $this->assertSame( 0, $cache->clears );
     }
 
